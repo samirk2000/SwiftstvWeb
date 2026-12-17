@@ -369,7 +369,13 @@ function AppShell() {
 function ScrollToTop() {
   const { pathname } = useLocation();
   useEffect(() => {
-    window.scrollTo({ top: 0 });
+    // Older TV browsers (Chromium < 61) only accept scrollTo(x, y); the options
+    // object throws and used to blank the whole app.
+    try {
+      window.scrollTo(0, 0);
+    } catch {
+      /* ignore */
+    }
   }, [pathname]);
   return null;
 }

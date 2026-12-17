@@ -16,6 +16,17 @@ import {
 } from 'react';
 
 /** LG webOS Back button */
+let scrollOptionsSupport = null;
+function supportsScrollOptions() {
+  if (scrollOptionsSupport == null) {
+    // scrollIntoView options exist from Chromium 61. Older engines coerce the
+    // object to a boolean instead of throwing, so detect by engine version.
+    const m = /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent || '');
+    scrollOptionsSupport = !m || Number(m[1]) >= 61;
+  }
+  return scrollOptionsSupport;
+}
+
 export const LG_BACK_KEYCODE = 461;
 /** Samsung Tizen remote Back (also seen inside Media Station X). */
 export const SAMSUNG_BACK_KEYCODE = 10009;
@@ -250,7 +261,13 @@ export function setFocused(newEl, opts = {}) {
 
   if (typeof newEl.scrollIntoView === 'function') {
     try {
-      newEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      if (supportsScrollOptions()) {
+        newEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      } else {
+        // Chromium < 61 ignores the options object and treats it as `true`,
+        // which aligns the element to the top and scrolled the login form.
+        newEl.scrollIntoView(false);
+      }
     } catch {
       try {
         newEl.scrollIntoView(false);

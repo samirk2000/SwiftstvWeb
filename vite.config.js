@@ -1,5 +1,8 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import legacy from '@vitejs/plugin-legacy';
+import legacyBigIntLiterals from './build-plugins/legacy-bigint.js';
+import cssLegacyFallbacks from './build-plugins/css-legacy-fallbacks.js';
 
 // Cloudflare Pages: build command `npm run build`, output dir `dist`.
 // Routing is client-side (react-router BrowserRouter); Pages supports SPA
@@ -89,10 +92,26 @@ function devProxy() {
 }
 
 export default defineConfig({
-  plugins: [react(), devProxy()],
+  plugins: [
+    react(),
+    // Older Smart TVs (webOS 3-5, Tizen 2.4-5, older Vidaa) run Chromium 38-68:
+    //  - before Chromium 61 there are no <script type=module>, so the app never
+    //    started (black screen). The nomodule SystemJS bundle covers them.
+    //  - Chromium 61-72 support modules but lack APIs such as globalThis (71+)
+    //    or Object.fromEntries (73+), which crashed the bundle before React
+    //    mounted (black screen). modernPolyfills injects the missing APIs.
+    legacy({
+      targets: ['chrome >= 38', 'safari >= 9'],
+      modernTargets: ['chrome >= 61'],
+      modernPolyfills: true,
+      renderLegacyChunks: true,
+    }),
+    legacyBigIntLiterals(),
+    cssLegacyFallbacks(),
+    devProxy(),
+  ],
   build: {
     outDir: 'dist',
-    target: 'es2018', // broad Smart-TV browser support (older webviews without modules)
   },
   server: {
     port: 5173,

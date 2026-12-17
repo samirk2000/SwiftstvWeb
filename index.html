@@ -17,10 +17,112 @@
       :focus:not(.tv-focused):not([data-tv-focused="true"]) {
         outline: none;
       }
+      /* Boot screen: visible before any JS bundle loads (ES5 inline script below). */
+      html, body { background: #0b0f16; }
+      #boot-screen {
+        position: fixed;
+        top: 0; left: 0; right: 0; bottom: 0;
+        z-index: 99999;
+        background: #0b0f16;
+        color: #ffffff;
+        font-family: Arial, Helvetica, sans-serif;
+        text-align: center;
+      }
+      #boot-screen .boot-box {
+        position: absolute;
+        top: 50%; left: 5%; right: 5%;
+        -webkit-transform: translateY(-50%);
+        transform: translateY(-50%);
+      }
+      #boot-screen .boot-title { font-size: 44px; font-weight: bold; margin: 0 0 18px; }
+      #boot-screen .boot-text { font-size: 30px; margin: 0 0 14px; line-height: 1.3; }
+      #boot-screen .boot-wa { font-size: 34px; font-weight: bold; color: #3ee07a; margin: 10px 0 18px; }
+      #boot-screen .boot-error {
+        font-size: 16px; color: #9aa6b8; margin: 16px auto 0; max-width: 1000px;
+        word-wrap: break-word; overflow-wrap: break-word;
+      }
+      #boot-screen.boot-failed .boot-title { color: #ffcc33; }
     </style>
   </head>
   <body>
+    <div id="boot-screen" role="status" aria-live="polite">
+      <div class="boot-box">
+        <p class="boot-title" id="boot-title">Swift STV</p>
+        <p class="boot-text" id="boot-text">Cargando&hellip;</p>
+        <p class="boot-wa" id="boot-wa" style="display:none">WhatsApp: +52 1 662 268 4690</p>
+        <p class="boot-error" id="boot-error" style="display:none"></p>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+    <!--
+      ES5 only (no arrows, no let/const) so it runs on very old TV browsers.
+      Shows "Cargando…" right away. If React hasn't mounted into #root after
+      ~15 s, or a script error happens before mount, shows a plain message plus
+      the error text (small) so support can diagnose from a client photo.
+    -->
+    <script>
+      (function () {
+        var TIMEOUT_MS = 15000;
+        var done = false;
+        var failed = false;
+        var firstError = '';
+        function byId(id) { return document.getElementById(id); }
+        function mounted() {
+          var root = byId('root');
+          return !!(root && root.childNodes && root.childNodes.length > 0);
+        }
+        function hide() {
+          var el = byId('boot-screen');
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+          done = true;
+        }
+        function shortUa() {
+          var ua = String(navigator.userAgent || '');
+          var m = ua.match(/(Chrome|CrKey|Version|Tizen|Web0S|WebOS)[\/ ][0-9][0-9.]*/gi);
+          return m ? m.join(' ') : ua.slice(0, 80);
+        }
+        function fail(reason) {
+          if (done || mounted()) { if (!done) hide(); return; }
+          failed = true;
+          var el = byId('boot-screen');
+          if (el) el.className = 'boot-failed';
+          var t = byId('boot-title');
+          if (t) t.innerHTML = 'Tu tele no pudo abrir la app';
+          var x = byId('boot-text');
+          if (x) x.innerHTML = 'Toma una foto de esta pantalla y escr&iacute;benos por WhatsApp. Te ayudamos.';
+          var w = byId('boot-wa');
+          if (w) w.style.display = 'block';
+          var e = byId('boot-error');
+          if (e) {
+            var msg = firstError || reason || 'sin detalle';
+            e.innerHTML = '';
+            e.appendChild(document.createTextNode('Detalle: ' + msg + ' | ' + shortUa()));
+            e.style.display = 'block';
+          }
+        }
+        function noteError(msg) {
+          if (!firstError && msg) firstError = String(msg).slice(0, 220);
+        }
+        window.onerror = function (message, source, lineno) {
+          var where = source ? ' @ ' + String(source).split('/').pop() + ':' + (lineno || 0) : '';
+          noteError(String(message || 'error') + where);
+          // Give the browser a moment: some errors are recoverable by the legacy loader.
+          setTimeout(function () { if (!done && !mounted()) fail('error'); }, 1500);
+          return false;
+        };
+        function tick() {
+          if (done) return;
+          if (mounted()) { hide(); return; }
+          setTimeout(tick, 300);
+        }
+        tick();
+        setTimeout(function () {
+          if (done) return;
+          if (mounted()) { hide(); return; }
+          if (!failed) fail('la app no cargó en 15 segundos');
+        }, TIMEOUT_MS);
+      })();
+    </script>
   </body>
 </html>
