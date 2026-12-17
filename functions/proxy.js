@@ -29,6 +29,69 @@
  * @param {import('@cloudflare/workers-types').Request} request
  * @param {import('@cloudflare/workers-types').Env} env
  */
+import {
+  checkClientTarget,
+  checkRedirectHop,
+  hostsFromServersJson,
+  SERVERS_JSON_URL,
+} from './_proxyAllow.js';
+
+// Extra panel hosts published in the remote servers.json (cached 10 min), so a
+// panel added there keeps working through /proxy without a redeploy.
+let extraPanels = { hosts: [], at: 0 };
+async function remotePanelHosts() {
+  if (Date.now() - extraPanels.at < 10 * 60 * 1000) return extraPanels.hosts;
+  extraPanels.at = Date.now(); // also backs off on failure
+  try {
+    const r = await fetch(SERVERS_JSON_URL, { cf: { cacheTtl: 600 } });
+    if (r.ok) extraPanels.hosts = hostsFromServersJson(await r.text());
+  } catch {
+    /* keep previous / embedded list */
+  }
+  return extraPanels.hosts;
+}
+
+const MAX_REDIRECTS = 8;
+
+// Follow redirects manually so every hop can be checked (public http(s) only).
+async function fetchFollowing(startUrl, headers) {
+  let current = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(current, { headers, redirect: 'manual' });
+    const loc = res.headers.get('location');
+    if (res.status >= 301 && res.status <= 308 && res.status !== 304 && loc) {
+      let next;
+      try {
+        next = new URL(loc, current).toString();
+      } catch {
+        return res;
+      }
+      if (!checkRedirectHop(next)) {
+        const err = new Error('redirect not allowed');
+        err.forbidden = true;
+        throw err;
+      }
+      current = next;
+      continue;
+    }
+    // Remember the final URL (after redirects) for playlist rewriting.
+    try {
+      Object.defineProperty(res, 'url', { value: current });
+    } catch {
+      /* ignore */
+    }
+    return res;
+  }
+  throw new Error('too many redirects');
+}
+
+function deny(status, msg) {
+  return cors(new Response(JSON.stringify({ error: msg }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  }));
+}
+
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const target = url.searchParams.get('target');
@@ -74,8 +137,16 @@ export async function onRequestGet({ request, env }) {
   const range = request.headers.get('range');
   if (range) headers.Range = range;
 
+  // Allow-rule: panel hosts (or the app's config hosts), or CDN stream URLs on
+  // public IPs that this proxy wrote into a playlist. Everything else: 403.
+  let verdict = checkClientTarget(t.toString());
+  if (!verdict.ok && verdict.status === 403) {
+    verdict = checkClientTarget(t.toString(), { panels: await remotePanelHosts() });
+  }
+  if (!verdict.ok) return deny(verdict.status || 403, verdict.reason || 'target not allowed');
+
   try {
-    const upstream = await fetch(t.toString(), { headers, redirect: 'follow' });
+    const upstream = await fetchFollowing(t.toString(), headers);
     const contentType = upstream.headers.get('content-type') || '';
     const isPlaylist = /mpegurl|application\/vnd\.apple/i.test(contentType);
     const isText = /text\/|json|xml|javascript/.test(contentType) || isPlaylist;
@@ -111,6 +182,7 @@ export async function onRequestGet({ request, env }) {
       })
     );
   } catch (err) {
+    if (err && err.forbidden) return deny(403, 'target not allowed');
     return cors(
       new Response(JSON.stringify({ error: 'upstream', detail: String(err?.message || err) }), {
         status: 502,
