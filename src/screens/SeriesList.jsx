@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { orderVodCategories } from '../lib/categoryOrder.js';
 import { isAdultCategoryId, rememberAdultCategories, rememberAdultItems } from '../lib/adultIds.js';
 import { getSeriesCategories, getSeries } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
@@ -70,8 +71,9 @@ export default function SeriesList() {
     return m;
   }, [categories]);
 
+  // Spanish / Latino folders first; adult last.
   const visibleCats = useMemo(
-    () => (categories || []).filter((c) => !isCategoryLocked(c.category_id)),
+    () => orderVodCategories((categories || []).filter((c) => !isCategoryLocked(c.category_id))),
     [categories]
   );
   const preferCats = useMemo(

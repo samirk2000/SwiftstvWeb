@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
 import { rememberAdultCategories, rememberAdultItems } from '../lib/adultIds.js';
+import { orderLiveCategories } from '../lib/categoryOrder.js';
 import { getLiveCategories, getLiveStreams, getShortEpg, liveCatchupUrl, liveStreamTsUrl } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
 import { usePersistedCategory } from '../hooks/usePersistedCategory.js';
@@ -340,8 +341,10 @@ export default function LiveGuide() {
   };
 
   // Parental gate: drop categories an active profile has locked.
+  // Sports first (Mexico/Latino ahead), then Mexican channels, rest in panel
+  // order, adult last.
   const visibleCats = useMemo(
-    () => (categories || []).filter((c) => !isCategoryLocked(c.category_id)),
+    () => orderLiveCategories((categories || []).filter((c) => !isCategoryLocked(c.category_id))),
     [categories]
   );
   // Prefer a non-adult category on first visit (adult always needs PIN first).

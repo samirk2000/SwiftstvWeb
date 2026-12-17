@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { orderLiveCategories } from '../lib/categoryOrder.js';
 import { rememberAdultCategories } from '../lib/adultIds.js';
 import { getLiveCategories, getLiveStreams, getShortEpg, liveCatchupUrl, liveStreamTsUrl } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
@@ -86,7 +87,7 @@ export default function EpgGrid() {
   });
 
   const visibleCats = useMemo(
-    () => (categories || []).filter((c) => !isCategoryLocked(c.category_id) && !isAdultCategory(c.category_name)),
+    () => orderLiveCategories((categories || []).filter((c) => !isCategoryLocked(c.category_id) && !isAdultCategory(c.category_name))),
     [categories],
   );
   // Opened directly (no category chosen yet): start on the first category.
