@@ -1,9 +1,10 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
-import { getContinueWatching, getFavorites, getSession, toggleFavorite, isFavorite } from '../lib/session.js';
+import { clearContinueWatching, removeContinueItem, getContinueWatching, getFavorites, getSession, toggleFavorite, isFavorite } from '../lib/session.js';
 import { isAdultContent } from '../lib/adult.js';
 import { useSession } from '../context/SessionContext.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { useFocusable, setFocused, FocusScope } from '../components/Focusable.jsx';
 
 // Max 2 row fetches at a time so a slow panel isn't flooded on Home.
@@ -306,6 +307,8 @@ export default function Home() {
   const navigate = useNavigate();
   const { session, langTick } = useSession();
   const [tick, setTick] = useState(0);
+  // "Seguir viendo": null | { kind: 'one', item } | { kind: 'all' }
+  const [cwAsk, setCwAsk] = useState(null);
   const [showTips, setShowTips] = useState(() => !getPrefs().onboardingDone);
   const [plan, setPlan] = useState([]);
   const [heroItems, setHeroItems] = useState([]);
@@ -585,7 +588,19 @@ export default function Home() {
 
         {continueRow.length > 0 && (
           <Row
-            title={t('home.continueWatching')}
+            title={
+              <span className="row-title-line">
+                {t('home.continueWatching')}
+                <button
+                  type="button"
+                  tabIndex={0}
+                  className="btn-ghost row-clear-btn"
+                  onClick={() => setCwAsk({ kind: 'all' })}
+                >
+                  🗑 {t('home.clearAll')}
+                </button>
+              </span>
+            }
             items={continueRow}
             itemKey={(c) => `${c.type}-${c.id}`}
             renderItem={(c) => (
@@ -598,10 +613,43 @@ export default function Home() {
                   progress={c.duration > 0 ? (c.position || 0) / c.duration : undefined}
                   onActivate={() => openContinue(c)}
                 />
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-tv-secondary="true"
+                  className="btn-ghost cw-remove"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCwAsk({ kind: 'one', item: c });
+                  }}
+                >
+                  ✕ {t('home.remove')}
+                </button>
               </div>
             )}
           />
         )}
+
+        <ConfirmDialog
+          open={Boolean(cwAsk)}
+          title={cwAsk?.kind === 'all' ? t('home.clearAllAsk') : t('home.removeAsk')}
+          message={cwAsk?.kind === 'one' ? cwAsk.item?.title || '' : ''}
+          confirmLabel={cwAsk?.kind === 'all' ? t('home.clearAllYes') : t('home.removeYes')}
+          onCancel={() => setCwAsk(null)}
+          onConfirm={() => {
+            if (cwAsk?.kind === 'all') clearContinueWatching();
+            else if (cwAsk?.item) removeContinueItem(cwAsk.item);
+            setCwAsk(null);
+            setTick((x) => x + 1);
+            window.setTimeout(() => {
+              const next =
+                document.querySelector('.cw-tile [tabindex]') ||
+                document.querySelector('.home-col .menu-item--hero') ||
+                document.querySelector('.menu-item');
+              if (next) setFocused(next, { native: false });
+            }, 60);
+          }}
+        />
 
         {myList.length > 0 && (
           <Row

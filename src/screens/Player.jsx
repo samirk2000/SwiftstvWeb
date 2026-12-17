@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
 import { WHATSAPP_DISPLAY } from '../lib/renew.js';
+import { ensureAdultCategories, isAdultCategoryId, isKnownAdultItem, rememberAdultItems } from '../lib/adultIds.js';
 import { attachHls, attachTs, isUnsupportedContainer, mp4Variant, togglePip, wakeLockController, invalidatePlayback, whenStartBuffered } from '../lib/player.js';
 import { snapToBuffered, recoverLivePlayback, liveHasVisibleFrames } from '../lib/liveBuffer.js';
 import { audioTranscodeUrl, probeAudioTranscode } from '../lib/proxy.js';
@@ -95,6 +96,49 @@ export default function Player() {
   const startPosition = Number(params.get('start') || 0) || 0;
   const seriesId = params.get('seriesId') || '';
   const seasonParam = params.get('season') || '';
+  // Category info passed by the screen that opened the player (optional).
+  const catParam = params.get('cat') || '';
+  const catIdParam = params.get('catid') || '';
+  const adultParam = params.get('adult') === '1';
+  const adultItemRef = useRef(false);
+  adultItemRef.current = adultParam;
+  useEffect(() => {
+    let cancelled = false;
+    adultItemRef.current = adultParam;
+    if (adultParam || type === 'exclusivo') return undefined;
+    if (type === 'live') {
+      try {
+        const meta = getLiveZapMeta();
+        if (meta?.adultSession) adultItemRef.current = true;
+        const cat = (meta?.categories || []).find((c) => String(c.id) === String(meta?.catId));
+        if (cat && isAdultCategory(cat.name)) adultItemRef.current = true;
+      } catch {
+        /* ignore */
+      }
+      return undefined;
+    }
+    const lookupId = type === 'series' ? seriesId : id;
+    const check = () => {
+      if (isKnownAdultItem(type, lookupId) || isAdultCategoryId(type, catIdParam)) {
+        if (!cancelled) adultItemRef.current = true;
+        return true;
+      }
+      return false;
+    };
+    if (!check()) {
+      ensureAdultCategories(type).then(() => {
+        if (cancelled || !check()) return;
+        rememberAdultItems(type, [lookupId]);
+      });
+    } else if (catIdParam) {
+      rememberAdultItems(type, [lookupId]);
+    }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, id, seriesId, adultParam]);
+  const isAdultPlayback = () => adultItemRef.current || isAdultContent(title || '', catParam);
 
   const videoRef = useRef(null);
   const screenRef = useRef(null);
@@ -919,7 +963,7 @@ export default function Player() {
       nextUpDismissedRef.current = true;
       try {
         const v = videoRef.current;
-        if (v && v.duration > 0 && v.currentTime / v.duration >= 0.85) markWatched('series', id);
+        if (v && v.duration > 0 && v.currentTime / v.duration >= 0.85 && !isAdultPlayback()) markWatched('series', id);
       } catch {
         /* ignore */
       }
@@ -2093,9 +2137,10 @@ export default function Player() {
         watchedMarkedRef.current !== `${type}:${id}`
       ) {
         watchedMarkedRef.current = `${type}:${id}`;
-        markWatched(type, id);
+        // Adult titles are never remembered as watched.
+        if (!isAdultPlayback()) markWatched(type, id);
       }
-      if (video.duration > 0 && type !== 'live' && type !== 'catchup') {
+      if (video.duration > 0 && type !== 'live' && type !== 'catchup' && !isAdultPlayback()) {
         // Best-effort continue-watching: persist position periodically.
         // Live channels go to Recientes inside Live TV (never Home).
         updateContinueWatching({
@@ -2109,6 +2154,7 @@ export default function Player() {
           duration: Math.floor(video.duration || 0),
           seriesId: seriesId || '',
           season: seasonParam || '',
+          categoryName: catParam || '',
         });
       }
     };

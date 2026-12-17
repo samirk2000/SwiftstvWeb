@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { ensureAdultCategories, isAdultCategoryId, rememberAdultItems } from '../lib/adultIds.js';
 import { getVodInfo, vodStreamUrl } from '../lib/xtream.js';
 import { getSession } from '../lib/session.js';
 import { isFavorite, toggleFavorite } from '../lib/session.js';
@@ -103,6 +104,16 @@ export default function VodDetail() {
   const title = streamData?.name || meta?.name || '';
   const categoryName = streamData?.category_name || meta?.category_name || '';
   const isAdult = needsAdultGate(title, categoryName);
+  // Remember adult titles (by category id) so they never go to history.
+  const adultCatId = streamData?.category_id || meta?.category_id || '';
+  useEffect(() => {
+    if (!info || !adultCatId) return;
+    ensureAdultCategories('vod').then(() => {
+      if (isAdultCategoryId('vod', adultCatId)) rememberAdultItems('vod', [id]);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info, adultCatId]);
+
   const synopsis = pickSynopsis(
     meta.plot,
     meta.description,
@@ -137,6 +148,11 @@ export default function VodDetail() {
     });
     if (start > 0) qs.set('start', String(Math.floor(start)));
     if (poster) qs.set('image', String(poster));
+    const catName = streamData?.category_name || meta?.category_name || '';
+    if (catName) qs.set('cat', String(catName));
+    if (isAdult) qs.set('adult', '1');
+    const catId = streamData?.category_id || meta?.category_id || '';
+    if (catId) qs.set('catid', String(catId));
     navigate(`/player?${qs.toString()}`);
   };
 

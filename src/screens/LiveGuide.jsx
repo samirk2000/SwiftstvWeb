@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { rememberAdultCategories, rememberAdultItems } from '../lib/adultIds.js';
 import { getLiveCategories, getLiveStreams, getShortEpg, liveCatchupUrl, liveStreamTsUrl } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
 import { usePersistedCategory } from '../hooks/usePersistedCategory.js';
@@ -14,9 +15,12 @@ import {
   getFavoritesByType,
   getRecentLive,
   pushRecentLive,
+  removeRecentLive,
+  clearRecentLive,
 } from '../lib/session.js';
 import { useFocusable, FocusScope, setFocused, getTvFocus } from '../components/Focusable.jsx';
 import AdultPinDialog from '../components/AdultPinDialog.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { formatEpgTime, currentProgramme, epochAtLocal, shortDayLabel } from '../lib/time.js';
 import { setLiveZapList, setLiveZapMeta, setLastLiveChannel } from '../lib/liveZap.js';
 import { matchesSearch } from '../lib/searchText.js';
@@ -53,7 +57,7 @@ function FocusChip({ id, label, selected, onClick }) {
   );
 }
 
-function ChannelRow({ channel, index, active, onPlay, onCatchup, fav, onToggleFav, onFocus }) {
+function ChannelRow({ channel, index, active, onPlay, onCatchup, fav, onToggleFav, onFocus, onRemove }) {
   const key = `live-ch-${channel.stream_id}`;
   const { ref, tabIndex } = useFocusable(key);
 
@@ -80,7 +84,7 @@ function ChannelRow({ channel, index, active, onPlay, onCatchup, fav, onToggleFa
       >
         {fav ? t('live.favOn') : t('live.favAdd')}
       </button>
-      {String(channel.tv_archive) === '1' && (
+      {String(channel.tv_archive) === '1' && !onRemove && (
         <button
           type="button"
           tabIndex={0}
@@ -92,6 +96,20 @@ function ChannelRow({ channel, index, active, onPlay, onCatchup, fav, onToggleFa
           }}
         >
           {t('live.catchup')}
+        </button>
+      )}
+      {onRemove && (
+        <button
+          type="button"
+          tabIndex={0}
+          data-tv-secondary="true"
+          className="channel-action-btn channel-remove-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+        >
+          ✕ {t('home.remove')}
         </button>
       )}
     </div>
@@ -276,9 +294,12 @@ function CatchupPanel({ channel, server, onPlayCatchup, onClose }) {
 export default function LiveGuide() {
   const navigate = useNavigate();
   const { data: categories, server, loading: catsLoading } = usePanelList(getLiveCategories);
+  useEffect(() => { if (categories) rememberAdultCategories('live', categories); }, [categories]);
   const [catId, setCatId] = usePersistedCategory('live');
   const [query, setQuery] = useState('');
   const [favTick, setFavTick] = useState(0);
+  // Recientes: null | { kind: 'one', ch } | { kind: 'all' }
+  const [recentAsk, setRecentAsk] = useState(null);
   const searchActive = Boolean(query.trim());
   const localCat = isLocalLiveCat(catId);
   const ready = searchActive || catId !== null;
@@ -461,6 +482,7 @@ export default function LiveGuide() {
     const categoryName =
       catNameById.get(String(ch.category_id)) || ch.category_name || '';
     const adult = isAdultContent(ch.name, categoryName);
+    if (adult) rememberAdultItems('live', [ch.stream_id]);
     if (!adult) {
       pushRecentLive({
         id: ch.stream_id,
@@ -620,6 +642,32 @@ export default function LiveGuide() {
         <NowNextPanel channel={focusedInList} server={server} />
       )}
 
+      {catId === CAT_RECENT && !searchActive && filtered?.length ? (
+        <div className="recent-actions">
+          <button type="button" tabIndex={0} className="btn-ghost row-clear-btn" onClick={() => setRecentAsk({ kind: 'all' })}>
+            🗑 {t('home.clearAll')}
+          </button>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={Boolean(recentAsk)}
+        title={recentAsk?.kind === 'all' ? t('live.clearRecentAsk') : t('live.removeRecentAsk')}
+        message={recentAsk?.kind === 'one' ? recentAsk.ch?.name || '' : ''}
+        confirmLabel={recentAsk?.kind === 'all' ? t('home.clearAllYes') : t('home.removeYes')}
+        onCancel={() => setRecentAsk(null)}
+        onConfirm={() => {
+          if (recentAsk?.kind === 'all') clearRecentLive();
+          else if (recentAsk?.ch) removeRecentLive(recentAsk.ch.stream_id);
+          setRecentAsk(null);
+          setFavTick((x) => x + 1);
+          window.setTimeout(() => {
+            const next = document.querySelector('.channel') || document.querySelector('.cat-chip.selected');
+            if (next) setFocused(next, { native: false });
+          }, 60);
+        }}
+      />
+
       {showLoading ? (
         <div className="state">
           <div className="spinner" />
@@ -647,6 +695,11 @@ export default function LiveGuide() {
               onToggleFav={() => toggleFavFor(ch)}
               onPlay={() => playChannel(ch)}
               onCatchup={() => setCatchupFor(ch)}
+              onRemove={
+                catId === CAT_RECENT && !searchActive
+                  ? () => setRecentAsk({ kind: 'one', ch })
+                  : undefined
+              }
             />
           ))}
 

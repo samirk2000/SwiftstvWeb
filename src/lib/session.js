@@ -1,4 +1,5 @@
 import { isAdultContent, isAdultTitle } from './adult.js';
+import { isKnownAdultItem } from './adultIds.js';
 import { purgeParentalForAccount } from './parental.js';
 
 // Session + local persistence (localStorage). Mirrors the Roku registry:
@@ -255,7 +256,8 @@ export function getContinueWatching() {
       x?.id &&
       x.type !== 'live' &&
       x.type !== 'catchup' &&
-      !isAdultContent(x.title, x.categoryName),
+      !isAdultContent(x.title, x.categoryName) &&
+      !isKnownAdultItem(x.type, x.type === 'series' && x.seriesId ? x.seriesId : x.id),
   );
   if (clean.length !== list.length) writeAccountList(KEYS.continueWatching, clean);
   return clean;
@@ -295,8 +297,33 @@ export function updateContinueWatching(item) {
 }
 
 export function removeContinueWatching(type, id) {
-  const list = getContinueWatching().filter((x) => !(x.type === type && x.id === id));
+  const list = getContinueWatching().filter((x) => !(x.type === type && String(x.id) === String(id)));
   writeAccountList(KEYS.continueWatching, list);
+}
+
+/** Remove one "Seguir viendo" card. A series card stands for the whole series
+ *  (its latest episode), so every saved episode of that series goes too. */
+export function removeContinueItem(item) {
+  if (!item) return;
+  const list = getContinueWatching().filter((x) => {
+    if (item.type === 'series' && item.seriesId) {
+      return !(x.type === 'series' && String(x.seriesId) === String(item.seriesId));
+    }
+    return !(x.type === item.type && String(x.id) === String(item.id));
+  });
+  writeAccountList(KEYS.continueWatching, list);
+}
+
+export function clearContinueWatching() {
+  writeAccountList(KEYS.continueWatching, []);
+}
+
+export function removeRecentLive(id) {
+  writeAccountList(KEYS.recentLive, getRecentLive().filter((x) => String(x.id) !== String(id)));
+}
+
+export function clearRecentLive() {
+  writeAccountList(KEYS.recentLive, []);
 }
 
 export function getFavorites() {
@@ -341,7 +368,7 @@ const RECENT_LIVE_MAX = 24;
 export function getRecentLive() {
   const list = readAccountList(KEYS.recentLive, KEYS.recentLiveLegacy);
   const clean = list.filter(
-    (x) => x?.id && !isAdultContent(x.title, x.categoryName),
+    (x) => x?.id && !isAdultContent(x.title, x.categoryName) && !isKnownAdultItem('live', x.id),
   );
   if (clean.length !== list.length) writeAccountList(KEYS.recentLive, clean);
   return clean;

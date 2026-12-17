@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { rememberAdultCategories } from '../lib/adultIds.js';
 import { getLiveCategories, getLiveStreams, getShortEpg, liveCatchupUrl, liveStreamTsUrl } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
 import { usePersistedCategory } from '../hooks/usePersistedCategory.js';
@@ -75,6 +76,7 @@ function progAt(progs, time) {
 export default function EpgGrid() {
   const navigate = useNavigate();
   const { data: categories, server } = usePanelList(getLiveCategories);
+  useEffect(() => { if (categories) rememberAdultCategories('live', categories); }, [categories]);
   const [catId, setCatId] = usePersistedCategory('live');
   const effectiveCat = catId === CAT_FAVORITES ? '' : catId || '';
   const catArgs = useMemo(() => (effectiveCat ? [effectiveCat] : []), [effectiveCat]);
@@ -261,7 +263,10 @@ export default function EpgGrid() {
       return;
     }
     const categoryName = catName.get(String(ch.category_id)) || ch.category_name || '';
-    pushRecentLive({ id: ch.stream_id, title: ch.name || '', image: ch.stream_icon || '', categoryId: ch.category_id, categoryName });
+    // Adult channels never go to Recientes.
+    if (!isAdultContent(ch.name, categoryName)) {
+      pushRecentLive({ id: ch.stream_id, title: ch.name || '', image: ch.stream_icon || '', categoryId: ch.category_id, categoryName });
+    }
     setLiveZapList(
       channels.map((c) => ({
         id: String(c.stream_id),

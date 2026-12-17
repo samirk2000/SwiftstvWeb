@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { isAdultCategoryId, rememberAdultCategories, rememberAdultItems } from '../lib/adultIds.js';
 import { getSeriesCategories, getSeries } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
 import { usePersistedCategory } from '../hooks/usePersistedCategory.js';
@@ -50,6 +51,7 @@ function SeriesTile({ series, onOpen }) {
 export default function SeriesList() {
   const navigate = useNavigate();
   const { data: categories, loading: catsLoading } = usePanelList(getSeriesCategories);
+  useEffect(() => { if (categories) rememberAdultCategories('series', categories); }, [categories]);
   const [catId, setCatId] = usePersistedCategory('series');
   const [query, setQuery] = useState('');
   const [pinPending, setPinPending] = useState(null);
@@ -110,6 +112,12 @@ export default function SeriesList() {
   }, [series, favSeries, localFav, query]);
 
   const { visible, hasMore, loadMore, remaining } = useWindowedList(filtered, PAGE);
+  // Remember titles from an adult category so they never go to history.
+  useEffect(() => {
+    if (!catId || !series || !isAdultCategoryId('series', catId)) return;
+    rememberAdultItems('series', series.map((x) => x.series_id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catId, series, categories]);
 
   const onQueryChange = (e) => {
     const v = e.target.value;

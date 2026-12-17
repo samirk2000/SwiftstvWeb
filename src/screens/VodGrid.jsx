@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import { isAdultCategoryId, rememberAdultCategories, rememberAdultItems } from '../lib/adultIds.js';
 import { getVodCategories, getVodStreams } from '../lib/xtream.js';
 import { usePanelList } from '../hooks/usePanelList.js';
 import { usePersistedCategory } from '../hooks/usePersistedCategory.js';
@@ -50,6 +51,7 @@ function VodTile({ vod, onOpen }) {
 export default function VodGrid() {
   const navigate = useNavigate();
   const { data: categories, loading: catsLoading } = usePanelList(getVodCategories);
+  useEffect(() => { if (categories) rememberAdultCategories('vod', categories); }, [categories]);
   const [catId, setCatId] = usePersistedCategory('vod');
   const [query, setQuery] = useState('');
   const [pinPending, setPinPending] = useState(null);
@@ -110,6 +112,12 @@ export default function VodGrid() {
   }, [streams, favStreams, localFav, query]);
 
   const { visible, hasMore, loadMore, remaining } = useWindowedList(filtered, PAGE);
+  // Remember titles from an adult category so they never go to history.
+  useEffect(() => {
+    if (!catId || !streams || !isAdultCategoryId('vod', catId)) return;
+    rememberAdultItems('vod', streams.map((x) => x.stream_id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catId, streams, categories]);
 
   const onQueryChange = (e) => {
     const v = e.target.value;

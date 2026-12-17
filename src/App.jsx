@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
 import ActivityIndicator from './components/ActivityIndicator.jsx';
-import { useEffect, useState, useCallback } from 'react';
+import { Component, Suspense, lazy, useEffect, useState, useCallback } from 'react';
 import { SessionProvider, useSession } from './context/SessionContext.jsx';
 import {
   FocusRoot,
@@ -11,23 +11,60 @@ import {
   openIme,
   resolveEditable,
   setFocused,
+  getTvFocus,
+  focusFirst,
 } from './components/Focusable.jsx';
 import { getSession } from './lib/session.js';
 import { t } from './lib/i18n.js';
 import Login from './screens/Login.jsx';
 import Home from './screens/Home.jsx';
-import LiveGuide from './screens/LiveGuide.jsx';
-import EpgGrid from './screens/EpgGrid.jsx';
-import VodGrid from './screens/VodGrid.jsx';
-import VodDetail from './screens/VodDetail.jsx';
-import SeriesList from './screens/SeriesList.jsx';
-import SeriesDetail from './screens/SeriesDetail.jsx';
-import Player from './screens/Player.jsx';
-import Exclusivos from './screens/Exclusivos.jsx';
-import Parental from './screens/Parental.jsx';
-import Accounts from './screens/Accounts.jsx';
-import Settings from './screens/Settings.jsx';
-import GlobalSearch from './screens/GlobalSearch.jsx';
+// Code splitting: only Login and Home ship in the first download. Every other
+// screen (and the big player libraries: hls.js, mpegts.js, mediabunny) loads
+// the first time it is opened, so the login and Home appear sooner on TVs.
+const LiveGuide = lazy(() => import('./screens/LiveGuide.jsx'));
+const EpgGrid = lazy(() => import('./screens/EpgGrid.jsx'));
+const VodGrid = lazy(() => import('./screens/VodGrid.jsx'));
+const VodDetail = lazy(() => import('./screens/VodDetail.jsx'));
+const SeriesList = lazy(() => import('./screens/SeriesList.jsx'));
+const SeriesDetail = lazy(() => import('./screens/SeriesDetail.jsx'));
+const Player = lazy(() => import('./screens/Player.jsx'));
+const Exclusivos = lazy(() => import('./screens/Exclusivos.jsx'));
+const Parental = lazy(() => import('./screens/Parental.jsx'));
+const Accounts = lazy(() => import('./screens/Accounts.jsx'));
+const Settings = lazy(() => import('./screens/Settings.jsx'));
+const GlobalSearch = lazy(() => import('./screens/GlobalSearch.jsx'));
+
+function ScreenLoading() {
+  return (
+    <div className="state screen-loading">
+      <div className="spinner" />
+      {t('common.loading')}
+    </div>
+  );
+}
+
+/** A lazy screen failed to download (no internet, or a new version was
+ *  published while the app was open): offer a big "Volver a cargar". */
+class ScreenErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="state screen-load-error">
+        <p className="screen-load-error-title">{t('common.screenLoadError')}</p>
+        <button tabIndex={0} className="btn-primary btn-lg" data-tv-autofocus="true" onClick={() => window.location.reload()}>
+          {t('common.reload')}
+        </button>
+      </div>
+    );
+  }
+}
 import { applyUiScale } from './lib/prefs.js';
 import BrandLogo from './components/BrandLogo.jsx';
 
@@ -196,6 +233,36 @@ function AppShell() {
   // Reclaim / move focus whenever the route changes (Settings, Live, modals-as-pages…).
   useAutoFocus([location.pathname, location.search, exitOpen], '.app-shell');
 
+  // A lazy screen can arrive after the route-change focus timers ran. When the
+  // "Cargando…" placeholder is replaced by the real screen, focus it.
+  useEffect(() => {
+    const main = document.querySelector('main.content');
+    if (!main || typeof MutationObserver === 'undefined') return undefined;
+    let wasLoading = Boolean(main.querySelector('.screen-loading'));
+    const timers = [];
+    const obs = new MutationObserver(() => {
+      const loading = Boolean(main.querySelector('.screen-loading'));
+      if (wasLoading && !loading) {
+        [30, 150, 450].forEach((ms) =>
+          timers.push(
+            window.setTimeout(() => {
+              const cur = getTvFocus();
+              if (cur && main.contains(cur) && document.contains(cur)) return;
+              const scope = main.querySelector('.screen-scope') || main;
+              focusFirst(scope);
+            }, ms),
+          ),
+        );
+      }
+      wasLoading = loading;
+    });
+    obs.observe(main, { childList: true, subtree: true });
+    return () => {
+      obs.disconnect();
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
   useGlobalTvKeys({
     onEscape: () => {
       if (exitOpen) {
@@ -249,6 +316,8 @@ function AppShell() {
       <TopBar />
       <main className="content">
         <FocusScope key={location.pathname} trap={false} autoFocus className="screen-scope">
+          <ScreenErrorBoundary>
+          <Suspense fallback={<ScreenLoading />}>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route
@@ -357,6 +426,8 @@ function AppShell() {
             />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
+          </ScreenErrorBoundary>
         </FocusScope>
       </main>
 

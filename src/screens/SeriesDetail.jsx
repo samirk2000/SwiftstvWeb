@@ -5,6 +5,7 @@ import { getWatchedMap } from '../lib/watched.js';
 import { firstBackdrop } from '../lib/text.js';
 import { SimilarRow } from './VodDetail.jsx';
 import { t } from '../lib/i18n.js';
+import { ensureAdultCategories, isAdultCategoryId, rememberAdultItems } from '../lib/adultIds.js';
 import { getSeriesInfo, seriesStreamUrl } from '../lib/xtream.js';
 import { getSession, isFavorite, toggleFavorite } from '../lib/session.js';
 import { useFocusable, useFocusWhenReady } from '../components/Focusable.jsx';
@@ -121,6 +122,16 @@ export default function SeriesDetail() {
 
   const meta = info?.info || {};
   const isAdult = needsAdultGate(meta.name || '', meta.category_name || '');
+  // Remember adult titles (by category id) so they never go to history.
+  const adultCatId = meta.category_id || '';
+  useEffect(() => {
+    if (!info || !adultCatId) return;
+    ensureAdultCategories('series').then(() => {
+      if (isAdultCategoryId('series', adultCatId)) rememberAdultItems('series', [id]);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info, adultCatId]);
+
   const synopsis = pickSynopsis(
     meta.plot,
     meta.description,
@@ -149,6 +160,9 @@ export default function SeriesDetail() {
     });
     if (cover) qs.set('image', cover);
     if (start > 0) qs.set('start', String(Math.floor(start)));
+    if (meta?.category_name) qs.set('cat', String(meta.category_name));
+    if (isAdult) qs.set('adult', '1');
+    if (meta?.category_id) qs.set('catid', String(meta.category_id));
     navigate(`/player?${qs.toString()}`);
   };
 
@@ -173,7 +187,7 @@ export default function SeriesDetail() {
   useFocusWhenReady(Boolean(info), '[data-tv-autofocus="true"]', [id]);
 
   return (
-    <div>
+    <div className="series-detail-screen">
       <AdultPinDialog
         open={pinOpen}
         creating={!hasAdultPin()}
@@ -280,8 +294,10 @@ export default function SeriesDetail() {
           </div>
           </div>
 
+          <div className="series-episodes-panel">
+          <div className="season-col">
           <h2 className="row-title">{t('series.seasons')}</h2>
-          <div className="cat-bar">
+          <div className="cat-bar season-chips">
             {seasonsList.map((s) => (
               <button
                 key={s.season_number}
@@ -293,6 +309,8 @@ export default function SeriesDetail() {
               </button>
             ))}
           </div>
+          </div>
+          <div className="episode-col">
 
           <h2 className="row-title">
             {t('series.episodes')} · T{activeSeason}
@@ -313,6 +331,9 @@ export default function SeriesDetail() {
           ) : (
             <div className="state">{t('vod.noResults')}</div>
           )}
+
+          </div>
+          </div>
 
           {!isAdult ? (
             <SimilarRow

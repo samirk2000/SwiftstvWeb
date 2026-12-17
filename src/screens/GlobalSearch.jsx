@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
 import { getSession } from '../lib/session.js';
@@ -8,7 +8,7 @@ import { liveStreamTsUrl } from '../lib/xtream.js';
 import { setLiveZapList, setLastLiveChannel } from '../lib/liveZap.js';
 import { isAdultContent } from '../lib/adult.js';
 import { isCategoryLocked } from '../lib/parental.js';
-import { useFocusable } from '../components/Focusable.jsx';
+import { setFocused, useFocusable } from '../components/Focusable.jsx';
 
 const LIMIT = 24;
 
@@ -32,7 +32,10 @@ const PART_LABEL = { live: 'search.live', vod: 'search.movies', series: 'search.
 export default function GlobalSearch() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [debounced, setDebounced] = useState('');
+  // Search only runs when the user confirms (OK / Enter / botón Buscar).
+  const [submitted, setSubmitted] = useState('');
+  const inputRef = useRef(null);
+  const goBtn = useFocusable('search-go');
   // Per-part state: 'loading' | 'ready' | 'error'
   const [parts, setParts] = useState({ live: 'loading', series: 'loading', vod: 'loading' });
   const [catalog, setCatalog] = useState({ live: [], vod: [], series: [] });
@@ -68,13 +71,20 @@ export default function GlobalSearch() {
     };
   }, [navigate, reloadTick]);
 
-  // Debounce typing so a TV keyboard doesn't refilter 40k titles per letter.
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebounced(query), 300);
-    return () => window.clearTimeout(id);
-  }, [query]);
+  const runSearch = () => {
+    setSubmitted(query.trim());
+  };
 
-  const q = debounced.trim();
+  // TV on-screen keyboards: some close with "Done"/Enter without a usable
+  // keydown. Leaving the box after typing new text counts as confirming.
+  const onInputBlur = () => {
+    window.setTimeout(() => {
+      const v = (inputRef.current?.value ?? query).trim();
+      if (v.length >= 2 && v !== submitted) setSubmitted(v);
+    }, 150);
+  };
+
+  const q = submitted;
   const results = useMemo(() => {
     if (q.length < 2) return { live: [], vod: [], series: [] };
     const needle = normalizeSearch(q);
@@ -140,8 +150,32 @@ export default function GlobalSearch() {
         placeholder={t('search.placeholder')}
         value={query}
         autoFocus
+        ref={inputRef}
         onChange={(e) => setQuery(e.target.value)}
+        onBlur={onInputBlur}
+        onKeyDown={(e) => {
+          const code = e.keyCode || e.which || 0;
+          if (e.key === 'Enter' || code === 13 || code === 23) {
+            e.preventDefault();
+            runSearch();
+            try {
+              e.currentTarget.blur();
+            } catch {
+              /* ignore */
+            }
+          }
+        }}
       />
+      <div className="search-actions">
+        <button
+          ref={goBtn.ref}
+          tabIndex={goBtn.tabIndex}
+          className="btn-primary btn-lg search-go"
+          onClick={runSearch}
+        >
+          🔍 {t('search.go')}
+        </button>
+      </div>
       <p className="hint">{t('search.hint')}</p>
       {loadingParts.length > 0 && !loading ? (
         <p className="hint search-status">
@@ -170,7 +204,7 @@ export default function GlobalSearch() {
           <p className="hint">{t('search.firstTime')}</p>
         </div>
       ) : q.length < 2 ? (
-        <div className="state">{t('search.typeMore')}</div>
+        <div className="state">{query.trim().length >= 2 ? t('search.pressGo') : t('search.typeMore')}</div>
       ) : total === 0 ? (
         <div className="state">{loadingParts.length ? t('common.loading') : t('search.noResults')}</div>
       ) : (

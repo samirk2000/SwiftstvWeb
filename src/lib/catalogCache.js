@@ -432,4 +432,30 @@ export function clearCatalogCache({ disk = false } = {}) {
   });
 }
 
+/**
+ * Adult check from the saved catalog index (no network): true when the movie /
+ * series / live channel sits in an adult category (item flag `a`). undefined
+ * when the index isn't loaded yet or the item isn't in it.
+ */
+export function catalogAdultFlag(server, part, id) {
+  try {
+    const entry = memory.get(cacheKey(server, part));
+    if (!entry || !Array.isArray(entry.items)) return undefined;
+    const want = String(id);
+    const hit = entry.items.find((it) => String(part === 'series' ? it.series_id : it.stream_id) === want);
+    return hit ? hit.a === 1 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Load the saved index of `part` from disk into memory (no network). */
+export async function warmCatalogFromDisk(server, part) {
+  try {
+    await loadFromDisk(cacheKey(server, part));
+  } catch {
+    /* ignore */
+  }
+}
+
 export { PARTS };
