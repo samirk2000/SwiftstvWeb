@@ -612,7 +612,12 @@ export default function Player() {
     setAudioActivating(true);
     probeAudioTranscode()
       .then((info) => {
-        if (!info.ok || info.available < 1) {
+        // Only skip when the VPS clearly says it is full. A failed probe
+        // (info.ok false) is not proof the transcoder is unavailable (it can
+        // be a network hiccup or a CORS header problem). The <video> request
+        // itself does not need CORS, so try the transcode and let its own
+        // error handler fall back to the notice.
+        if (info.ok && info.available < 1) {
           showAudioNotice();
           return;
         }
@@ -2293,6 +2298,42 @@ export default function Player() {
     return () => window.clearTimeout(t);
   }, [url, id, restart, error, started, isLive]);
 
+  // Live: a channel that already showed picture can still die later (the
+  // stream drops, or the HLS fallback reloads the element and never resumes).
+  // The start timeout above stops once `started` is true, so that used to end
+  // as a silent black screen. Watch for it: after 8 s without advancing
+  // picture show "Cargando" again, and after 45 s show "No hay señal".
+  const [liveDropped, setLiveDropped] = useState(false);
+  useEffect(() => {
+    setLiveDropped(false);
+    if (!url || !isLive) return undefined;
+    let lastCt = -1;
+    let lastOkAt = Date.now();
+    const iv = window.setInterval(() => {
+      const v = videoRef.current;
+      if (!v || error) return;
+      const ct = Number(v.currentTime) || 0;
+      const moving = lastCt >= 0 && ct - lastCt > 0.1 && !v.paused && (v.readyState || 0) >= 2 && (v.videoWidth || 0) > 0;
+      lastCt = ct;
+      if (!startedRef.current) {
+        lastOkAt = Date.now();
+        return;
+      }
+      if (moving) {
+        lastOkAt = Date.now();
+        setLiveDropped(false);
+        return;
+      }
+      const stuck = Date.now() - lastOkAt;
+      if (stuck >= 8000) setLiveDropped(true);
+      if (stuck >= 45000) {
+        setError(true);
+        setErrorCode(2);
+      }
+    }, 1000);
+    return () => window.clearInterval(iv);
+  }, [url, id, restart, error, isLive]);
+
   // Auto-hide controls after inactivity. Keys / mouse reveal them again.
   useEffect(() => {
     const show = () => {
@@ -2495,7 +2536,7 @@ export default function Player() {
           if (isVodLike) togglePlayClick(e);
         }}
       />
-      {!started && !error && !leaveOpen && (
+      {(!started || liveDropped) && !error && !leaveOpen && (
         <div className="player-loading" aria-live="polite">
           <div className="spinner" />
           <span className="player-loading-title">

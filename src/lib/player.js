@@ -747,6 +747,16 @@ export function attachTs(videoEl, url, opts = {}) {
     let lastAdvanceAt = Date.now();
     let lastT = videoEl.currentTime || 0;
     let recovers = 0;
+    const bufEnd = () => {
+      try {
+        const b = videoEl.buffered;
+        return b && b.length ? b.end(b.length - 1) : 0;
+      } catch {
+        return 0;
+      }
+    };
+    let lastBufEnd = bufEnd();
+    let lastBufGrowthAt = 0;
     return setInterval(() => {
       if (controller.destroyed || !isPlaybackEpoch(epoch)) {
         clearWatchdogs();
@@ -770,6 +780,9 @@ export function attachTs(videoEl, url, opts = {}) {
         return;
       }
       const waited = Date.now() - lastAdvanceAt;
+      const be = bufEnd();
+      if (be > lastBufEnd + 0.2) lastBufGrowthAt = Date.now();
+      lastBufEnd = be;
       // Before giving up, snap into the buffer and resume play — many "black
       // screen" cases are just a head parked at 0 or a browser pause after
       // an underrun, and HLS fallback is the wrong move.
@@ -777,7 +790,11 @@ export function attachTs(videoEl, url, opts = {}) {
         recovers += 1;
         try { recoverLivePlayback(videoEl); } catch {}
       }
-      if (waited >= stallMs) {
+      // Data is still arriving (buffer end grew in the last 4 s) but the
+      // picture is frozen: tearing down to HLS right now throws away media
+      // that is already buffered. Wait up to 15 s more for it to resume.
+      const bufferGrowing = lastBufGrowthAt && Date.now() - lastBufGrowthAt < 4000;
+      if (waited >= stallMs && !(bufferGrowing && waited < stallMs + 15000)) {
         clearWatchdogs();
         onGiveUp();
       }

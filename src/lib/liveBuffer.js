@@ -66,11 +66,21 @@ export function bufferedAhead(videoEl) {
 export function snapToBuffered(videoEl, { keepSeconds = 2 } = {}) {
   if (!videoEl) return false;
   const ct = Number(videoEl.currentTime) || 0;
-  const here = rangeContaining(videoEl, ct);
-  if (here && here.end - ct >= 0.2) return false;
   const ranges = rangesOf(videoEl);
   if (!ranges.length) return false;
-  const live = ranges[ranges.length - 1];
+  // Head is inside a buffered range: it is NOT in a hole. Being close to the
+  // end just means the buffer is momentarily drained (normal live-edge
+  // buffering). Seeking back ~2 s here made channels loop the same 2 s over
+  // and over (waiting -> seek back -> play -> waiting) and end on black.
+  if (rangeContaining(videoEl, ct)) return false;
+  // Head is at or past the end of every range: also the live edge, not a
+  // hole. Leave it alone so the browser resumes when more data arrives.
+  const last = ranges[ranges.length - 1];
+  if (ct >= last.end - 0.05) return false;
+  // Otherwise the head sits BEFORE buffered data (e.g. currentTime 0 while
+  // live data starts at t=1000, or inside a gap). Jump forward into the next
+  // range that starts after the head.
+  const live = ranges.find((r) => r.start > ct) || last;
   const span = live.end - live.start;
   // Stay clearly inside the range so we never trigger an unbuffered flush.
   const insidePad = Math.min(0.15, Math.max(0.02, span * 0.05));

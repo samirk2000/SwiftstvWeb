@@ -211,3 +211,25 @@ describe('pre-buffer deadlock and HLS/TS fallback scenarios', () => {
     assert.equal(v.paused, true);
   });
 });
+
+describe('live edge must not be seeked backwards', () => {
+  it('does not seek back when the head is inside the range but near its end', () => {
+    const v = fakeVideo({ currentTime: 7.5, ranges: [[0, 7.6]], paused: false });
+    assert.equal(snapToBuffered(v), false);
+    assert.equal(v.currentTime, 7.5);
+    recoverLivePlayback(v);
+    assert.equal(v.currentTime, 7.5);
+  });
+
+  it('does not seek back when the head reached the end of the buffer', () => {
+    const v = fakeVideo({ currentTime: 5.9, ranges: [[0, 5.9]], paused: false });
+    assert.equal(snapToBuffered(v), false);
+    assert.equal(v.currentTime, 5.9);
+  });
+
+  it('still jumps forward when the head is before the buffered data', () => {
+    const v = fakeVideo({ currentTime: 0, ranges: [[1000, 1006]] });
+    assert.equal(snapToBuffered(v), true);
+    assert.ok(v.currentTime >= 1000 && v.currentTime < 1006);
+  });
+});
