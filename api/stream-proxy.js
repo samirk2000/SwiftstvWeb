@@ -25,6 +25,58 @@ const ALLOW_CORS = {
   'cache-control': 'no-store',
 };
 
+import {
+  checkClientTarget,
+  checkRedirectHop,
+  hostsFromServersJson,
+  SERVERS_JSON_URL,
+} from '../functions/_proxyAllow.js';
+
+// Same allow-rule as the Cloudflare /proxy and the VPS proxy: only the panel
+// hosts (plus those in the remote servers.json), the app's config hosts, and
+// CDN stream URLs on raw public IPs that a rewritten playlist points back to.
+let extraPanels = { hosts: [], at: 0 };
+async function remotePanelHosts() {
+  if (Date.now() - extraPanels.at < 10 * 60 * 1000) return extraPanels.hosts;
+  extraPanels.at = Date.now();
+  try {
+    const r = await fetch(SERVERS_JSON_URL, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) extraPanels.hosts = hostsFromServersJson(await r.text());
+  } catch {
+    /* keep previous / embedded list */
+  }
+  return extraPanels.hosts;
+}
+
+const MAX_REDIRECTS = 8;
+
+// Follow redirects manually so each hop is checked (public http(s) only).
+async function fetchFollowing(startUrl, headers) {
+  let current = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(current, { headers, redirect: 'manual' });
+    const loc = res.headers.get('location');
+    if (res.status >= 301 && res.status <= 308 && res.status !== 304 && loc) {
+      let next;
+      try {
+        next = new URL(loc, current).toString();
+      } catch {
+        return { res, finalUrl: current };
+      }
+      if (!checkRedirectHop(next)) {
+        const err = new Error('redirect not allowed');
+        err.forbidden = true;
+        throw err;
+      }
+      try { res.body && res.body.cancel(); } catch { /* ignore */ }
+      current = next;
+      continue;
+    }
+    return { res, finalUrl: current };
+  }
+  throw new Error('too many redirects');
+}
+
 export default async function handler(req, res) {
   // CORS preflight.
   if (req.method === 'OPTIONS') {
@@ -74,14 +126,25 @@ export default async function handler(req, res) {
   const clientAuth = req.headers.authorization;
   if (clientAuth) upstreamHeaders.Authorization = clientAuth;
 
+  let verdict = checkClientTarget(t.toString());
+  if (!verdict.ok && verdict.status === 403) {
+    verdict = checkClientTarget(t.toString(), { panels: await remotePanelHosts() });
+  }
+  if (!verdict.ok) {
+    res.writeHead(verdict.status || 403, { 'Content-Type': 'application/json', ...ALLOW_CORS });
+    res.end(JSON.stringify({ error: verdict.reason || 'target not allowed' }));
+    return;
+  }
+
   try {
-    const upstream = await fetch(t.toString(), { headers: upstreamHeaders, redirect: 'follow' });
+    const followed = await fetchFollowing(t.toString(), upstreamHeaders);
+    const upstream = followed.res;
     const ct = upstream.headers.get('content-type') || 'application/octet-stream';
     const isPlaylist = /mpegurl|vnd\.apple/i.test(ct);
 
     const outHeaders = { 'Content-Type': ct, ...ALLOW_CORS };
     if (isPlaylist) {
-      const resolved = upstream.url;
+      const resolved = upstream.url && /^https?:/i.test(upstream.url) ? upstream.url : followed.finalUrl;
       const body = Buffer.from(await rewritePlaylist(await upstream.text(), resolved, selfBase));
       res.writeHead(upstream.status, outHeaders);
       res.end(body);
@@ -104,6 +167,11 @@ export default async function handler(req, res) {
       return;
     }
   } catch (err) {
+    if (err && err.forbidden) {
+      res.writeHead(403, { 'Content-Type': 'application/json', ...ALLOW_CORS });
+      res.end(JSON.stringify({ error: 'target not allowed' }));
+      return;
+    }
     res.writeHead(502, { 'Content-Type': 'application/json', ...ALLOW_CORS });
     res.end(JSON.stringify({ error: 'upstream', detail: String(err?.message || err) }));
   }
